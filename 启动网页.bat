@@ -8,11 +8,9 @@ if not exist "node_modules\vue" (
   if errorlevel 1 goto :failed
 )
 
-if not exist "dist\index.html" (
-  echo Building frontend...
-  call npm run build
-  if errorlevel 1 goto :failed
-)
+echo Building frontend with the latest code and images...
+call npm run build
+if errorlevel 1 goto :failed
 
 echo Starting server at http://localhost:5174
 echo Keep this window open. Press Ctrl+C to stop.

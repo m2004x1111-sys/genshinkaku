@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Message } from '@shi-zhong/genshin-ui'
 import ChapterNode from './components/ChapterNode.vue'
+import HomeCarousel from './components/HomeCarousel.vue'
 import { CONFIG } from './lib/config'
 import { Util } from './lib/util'
 import { ProxyUtil } from './lib/proxy'
@@ -534,6 +535,7 @@ onBeforeUnmount(() => {
     <main v-if="page === 'parse'" class="parse-page">
       <section class="parse-card">
         <div class="app-title">阅读机</div>
+        <HomeCarousel />
         <p class="parse-intro gray-text">请输入URL </p>
         <input v-model="workIdInput" class="text-input parse-input" placeholder="输入URL" @keydown.enter="loadWork" />
         <div class="parse-actions">
@@ -990,11 +992,14 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   display: flex;
+  justify-content: center;
   align-items: center;
-  padding: clamp(28px, 10vw, 150px);
+  overflow-y: auto;
+  padding: clamp(20px, 4vh, 48px) clamp(16px, 10vw, 150px);
 }
 .parse-card {
   width: min(100%, 520px);
+  margin-block: auto;
   padding: clamp(28px, 5vw, 52px);
   border: 1px solid rgba(180, 148, 96, 0.38);
   border-radius: 18px;
@@ -1175,7 +1180,7 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 700px) {
-  .parse-page { align-items: flex-start; padding: 56px 16px; }
+  .parse-page { justify-content: center; align-items: center; padding: 24px 16px; }
   .parse-card { width: 100%; }
   .reader-header { padding: 9px 14px; }
   .reader-content { padding: 22px 12px 204px; }
