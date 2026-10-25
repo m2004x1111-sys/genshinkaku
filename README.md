@@ -92,7 +92,7 @@ npm run serve          # 监听 0.0.0.0:5174
 
 - **GenshinUI**：全局注册，组件带 `G` 前缀（`<GButton>` `<GSelect>` `<GSwitch>` `<GModal>`）；`Message` 用于消息提示
 - **本地中转服务器（server.js）**：静态托管 + `/api/proxy`（服务器端直连抓取）+ `/api/tts`（服务器端 edge-tts 流式合成）；浏览器检测到 `/api/ping` 即自动切换中转模式
-- **edge-tts**：纯 JS 复刻 WebSocket 协议（Sec-MS-GEC 令牌 / SSML / `Path:audio` 解析）；微软服务校验 User-Agent 要求 `Edg/143+`，浏览器无法改头，故中转模式下由服务器端带正确 UA 连接
+- **edge-tts**：纯 JS 复刻 WebSocket 协议（Sec-MS-GEC v2 令牌 / SSML / `Path:audio` 解析）；浏览器与后端共用 `src/lib/tts-auth.js`。中转模式由服务器设置请求头，兼容其他浏览器。鉴权代码的来源与许可证见 `THIRD_PARTY_NOTICES.md`。
 - **抓取**：解析 `__NEXT_DATA__` 的 Apollo State → 章节树；中转优先，公共代理（r.jina.ai/allorigins/corsproxy）自动回退 + 重试，设置里可配自建代理
 - **ZIP/EPUB**：自写最小 ZIP 写入器（STORED + CRC32），零额外依赖
 
@@ -126,6 +126,9 @@ kakuyomub2-genshin/
 
 ## 常见问题
 
+开发验证：`npm test` 运行离线回归测试（测试中的 WebSocket 模拟需要 Node.js 22.15+）；`npm run build` 检查前端构建。生产云函数仍兼容 Node.js 20。
+
+- **页面能打开但 MP3 偶尔失败或无声**：旧的 Sec-MS-GEC v1 协议会被微软返回 HTTP 403；本版本已升级到 v2。需要重新部署前端和 `cloud-functions/`（Node 托管则重新部署 `server.js` 及源文件），再刷新页面。中转检测首次失败后会在后续操作中重新检测，语音接口也会保留真实错误详情。源码修复不会自动更新已部署的网站。
 - **抓取失败/超时**：建议用「启动网页.bat」走本地中转模式（服务器直连 kakuyomu）。纯前端模式则点击 ⚙ 设置 →「测试代理」，或填写自建代理模板
 - **手机放不了/非 Edge 无声音**：请用「启动网页.bat」启动本地服务后，手机访问 `http://<本机IP>:5174`（中转模式任意浏览器均可放 MP3）；纯前端模式才要求 Edge
 - **必须挂代理才能访问卡古ヨム**：这是网络层面的限制（卡古ヨム在你网络不可达）。本地中转模式在你网络可达 kakuyomu 时即可直连，不再依赖第三方公共代理

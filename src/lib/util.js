@@ -1,4 +1,5 @@
-﻿import { EDGE_TTS_TOKEN, CONFIG } from './config.js'
+﻿import { CONFIG } from './config.js'
+import { generateSecMsGec } from './tts-auth.js'
 
 /* small utilities: pure-JS SHA-256, byte splitting, escaping. */
 const encoder = new TextEncoder()
@@ -72,18 +73,6 @@ function sha256Hex(str) {
   let hex = ''
   for (let i = 0; i < 8; i++) hex += (H[i] >>> 0).toString(16).padStart(8, '0')
   return hex.toUpperCase()
-}
-
-// ── Sec-MS-GEC token ────────────────────────────────────────────────────
-function generateSecMsGec(nowMs = Date.now()) {
-  const WIN_EPOCH = 11644473600n
-  let ticks = BigInt(Math.floor(nowMs / 1000))
-  ticks += WIN_EPOCH
-  ticks -= ticks % 300n
-  ticks *= 10000000n
-  const strToHash = `${ticks}${EDGE_TTS_TOKEN}`
-  // Microsoft rejects lowercase hashes with HTTP 403 — must be UPPERCASE
-  return sha256Hex(strToHash).toUpperCase()
 }
 
 // ── escaping / cleaning ─────────────────────────────────────────────────

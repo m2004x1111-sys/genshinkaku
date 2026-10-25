@@ -5,8 +5,11 @@
    When relay is active, fetching goes through /api/proxy and TTS through
    /api/tts, so no CORS proxy is needed and MP3 works in every browser. */
 const LS_RELAY_BASE = 'kakuyomu_relay_base'
+const FAILED_CHECK_RETRY_MS = 5000
 let localActive = false
 let checking = null
+let retryAfter = 0
+let detectionVersion = 0
 
 export function getRelayBase() {
   try {
@@ -17,8 +20,10 @@ export function getRelayBase() {
 }
 export function setRelayBase(v) {
   try { localStorage.setItem(LS_RELAY_BASE, (v || '').trim()) } catch (e) { /* ignore */ }
+  detectionVersion++
   checking = null
   localActive = false
+  retryAfter = 0
 }
 export function isRelay() {
   return localActive
@@ -30,6 +35,8 @@ export function relayUrl(path) {
 }
 export function detectRelay() {
   if (checking) return checking
+  if (localActive || Date.now() < retryAfter) return Promise.resolve(localActive)
+  const version = detectionVersion
   checking = (async () => {
     const ping = async (url) => {
       const ctrl = new AbortController()
@@ -44,11 +51,12 @@ export function detectRelay() {
       }
     }
     const base = getRelayBase()
-    if (base) {
-      localActive = await ping(base + '/api/ping')
-      return localActive
-    }
-    localActive = await ping('api/ping')
+    const active = await ping(base ? base + '/api/ping' : 'api/ping')
+    // A settings change supersedes this request; its callers join the new check.
+    if (version !== detectionVersion) return detectRelay()
+    localActive = active
+    retryAfter = active ? 0 : Date.now() + FAILED_CHECK_RETRY_MS
+    checking = null
     return localActive
   })()
   return checking

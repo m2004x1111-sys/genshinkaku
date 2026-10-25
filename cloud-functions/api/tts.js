@@ -14,6 +14,7 @@
 */
 import crypto from 'node:crypto'
 import WebSocket from 'ws'
+import { generateSecMsGec, SEC_MS_GEC_VERSION } from '../../src/lib/tts-auth.js'
 
 const TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4'
 const WSS_URL =
@@ -22,7 +23,6 @@ const WSS_URL =
 const EDGE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0'
-const SEC_MS_GEC_VERSION = '1-143.0.3650.75'
 const ORIGIN = 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold'
 const CHUNK_BYTES = 4096
 
@@ -36,16 +36,6 @@ const VOICE_MAP = {
 function hexUUID() {
   const b = crypto.randomBytes(16)
   return b.toString('hex')
-}
-
-function generateSecMsGec(nowMs = Date.now()) {
-  // Microsoft rejects lowercase hashes with HTTP 403 — must be UPPERCASE
-  const WIN_EPOCH = 11644473600n
-  let ticks = BigInt(Math.floor(nowMs / 1000))
-  ticks += WIN_EPOCH
-  ticks -= ticks % 300n
-  ticks *= 10000000n
-  return crypto.createHash('sha256').update(`${ticks}${TOKEN}`).digest('hex').toUpperCase()
 }
 
 function dateToStr(d = new Date()) {
@@ -177,6 +167,7 @@ export function synthesizeSegment(text, opts, onAudio) {
       ws.send(ssmlMessage(text, opts))
     })
     ws.on('message', (data, isBinary) => {
+      if (done) return
       if (isBinary) {
         const buf = data
         if (buf.length < 2) return
@@ -184,7 +175,7 @@ export function synthesizeSegment(text, opts, onAudio) {
         if (2 + hl > buf.length) return
         const head = buf.slice(2, 2 + hl).toString()
         const h = parseTextHeaders(head)
-        if (h.Path === 'audio' && h['Content-Type'] === 'audio/mpeg') {
+        if (h.Path === 'audio' && h['Content-Type'] === 'audio/mpeg' && buf.length > 2 + hl) {
           audioReceived = true
           onAudio(buf.slice(2 + hl))
         }
@@ -196,7 +187,8 @@ export function synthesizeSegment(text, opts, onAudio) {
         done = true
         clearTimeout(timer)
         try { ws.close() } catch {}
-        resolve()
+        if (!audioReceived) reject(new Error('edge-tts 未返回音频'))
+        else resolve()
       }
     })
     ws.on('error', (e) => {
@@ -210,7 +202,7 @@ export function synthesizeSegment(text, opts, onAudio) {
       done = true
       clearTimeout(timer)
       if (!audioReceived) reject(new Error('edge-tts 未返回音频'))
-      else resolve()
+      else reject(new Error('edge-tts 音频传输中断（未收到 turn.end）'))
     })
   })
 }
@@ -255,20 +247,35 @@ export async function onRequest({ request }) {
     pitch: String(data.pitch || '+0Hz'),
   }
 
-  // stream MP3 chunks as they are synthesised — the browser plays while
-  // synthesis is still running (same behaviour as the local server.js)
+  // Wait for the first audio bytes so connection failures can still return
+  // a JSON error. Remaining audio is streamed while synthesis continues.
+  let resolveFirstAudio
+  let rejectFirstAudio
+  const firstAudio = new Promise((resolve, reject) => {
+    resolveFirstAudio = resolve
+    rejectFirstAudio = reject
+  })
   const stream = new ReadableStream({
     async start(controller) {
       try {
-        await synthesizeAll(text, opts, (chunk) => {
+        const bytes = await synthesizeAll(text, opts, (chunk) => {
           try { controller.enqueue(chunk) } catch { /* client gone */ }
+          resolveFirstAudio()
         })
+        if (!bytes) throw new Error('edge-tts 未返回音频')
         try { controller.close() } catch { /* ignore */ }
       } catch (e) {
+        rejectFirstAudio(e)
         try { controller.error(e) } catch { /* ignore */ }
       }
     },
   })
+
+  try {
+    await firstAudio
+  } catch (e) {
+    return jsonErr(String(e.message || e), 502)
+  }
 
   return new Response(stream, {
     status: 200,

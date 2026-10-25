@@ -321,6 +321,9 @@ async function playEpisode() {
     if (!text) { status.value = '正文为空 — 可能抓取失败'; return }
     currentText.value = text
 
+    // Re-check after a temporary backend failure instead of keeping the
+    // initial browser-only mode for the lifetime of the page.
+    relayMode.value = await detectRelay()
     if (isEdge.value) {
       status.value = '正在合成语音...'
       busy.value = true

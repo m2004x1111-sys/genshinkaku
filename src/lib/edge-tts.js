@@ -1,13 +1,13 @@
 ﻿import { Util } from './util.js'
 import { EDGE_TTS_TOKEN, CONFIG } from './config.js'
 import { detectRelay, relayUrl } from './relay.js'
+import { SEC_MS_GEC_VERSION } from './tts-auth.js'
 
 /* browser-side Microsoft Edge TTS client over WebSocket */
 export const EdgeTTS = (() => {
   const WSS_URL =
     `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/` +
     `edge/v1?TrustedClientToken=${EDGE_TTS_TOKEN}`
-  const SEC_MS_GEC_VERSION = '1-143.0.3650.75'
 
   function dateToStr(d = new Date()) {
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -137,19 +137,23 @@ export const EdgeTTS = (() => {
       let detail = ''
       try {
         const data = await res.json()
-        detail = data.error || data.detail || ''
+        detail = [...new Set([data.error, data.detail].filter(Boolean))].join('：')
       } catch (e) { /* response may not be JSON */ }
       throw new Error(detail || `语音中转失败（HTTP ${res.status}）`)
     }
     const reader = res.body.getReader()
     let received = false
+    let completed = false
     try {
       while (true) {
         const { done, value } = await reader.read()
-        if (done) break
+        if (done) { completed = true; break }
         if (value && value.length) { received = true; yield value }
       }
     } finally {
+      if (!completed) {
+        try { await reader.cancel() } catch (e) { /* stream may already have failed */ }
+      }
       reader.releaseLock()
     }
     if (!received) throw new Error('语音中转返回了空音频')

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 import { Util } from './src/lib/util.js'
 import { EDGE_TTS_TOKEN, CONFIG } from './src/lib/config.js'
+import { SEC_MS_GEC_VERSION } from './src/lib/tts-auth.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, 'dist')
@@ -28,7 +29,6 @@ const EDGE_UA =
 const WSS_URL =
   `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/` +
   `edge/v1?TrustedClientToken=${EDGE_TTS_TOKEN}`
-const SEC_MS_GEC_VERSION = '1-143.0.3650.75'
 const ORIGIN = 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold'
 
 const VOICE_MAP = {
@@ -133,7 +133,8 @@ function synthesizeSegment(text, opts, onAudio) {
         done = true
         clearTimeout(timer)
         try { ws.close() } catch {}
-        resolve()
+        if (!audioReceived) reject(new Error('edge-tts 未返回音频'))
+        else resolve()
       }
     })
     ws.on('error', (e) => {
@@ -146,8 +147,7 @@ function synthesizeSegment(text, opts, onAudio) {
       if (done) return
       done = true
       clearTimeout(timer)
-      if (!audioReceived) reject(new Error('edge-tts 未返回音频'))
-      else resolve()
+      reject(new Error(audioReceived ? 'edge-tts 音频传输中断，请重试' : 'edge-tts 未返回音频'))
     })
   })
 }
