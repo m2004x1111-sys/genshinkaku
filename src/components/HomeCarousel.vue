@@ -113,7 +113,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .home-carousel { position: relative; width: 100%; margin-top: 20px; border: 1px solid rgba(180, 148, 96, 0.4); border-radius: 12px; overflow: hidden; background: #0b1626; touch-action: pan-y pinch-zoom; }
-.carousel-viewport { aspect-ratio: var(--carousel-ratio); overflow: hidden; }
+.carousel-viewport { aspect-ratio: var(--carousel-ratio); max-height: min(38vh, 280px); overflow: hidden; }
+@media (max-height: 640px) { .carousel-viewport { max-height: min(28vh, 180px); } .home-carousel { margin-top: 12px; } }
 .carousel-track { display: flex; height: 100%; transition: transform 0.45s ease; }
 .carousel-slide { flex: 0 0 100%; min-width: 0; height: 100%; }
 .carousel-slide img { display: block; width: 100%; height: 100%; object-fit: var(--carousel-fit); }

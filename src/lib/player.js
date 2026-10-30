@@ -1,96 +1,300 @@
 ﻿import { EdgeTTS } from './edge-tts.js'
 
-/* audio controller: streams edge-tts MP3 into MediaSource when supported,
-   otherwise accumulate-then-play. Plus a Web Speech API fallback. */
+import { GeminiTTS } from './gemini-tts.js'
+
+/* Audio controller: stream Edge MP3 while retaining the full file for seeking.
+   Gemini uses complete WAV audio. Web Speech remains a browser fallback. */
 export const Player = (() => {
   const audio = new Audio()
   audio.preload = 'auto'
   audio.volume = 1
 
   let session = 0
-  let ms = null
   let blobUrl = null
-  let mode = 'edge' // 'edge' | 'speech'
+  let activeMediaSource = null
+  let mode = 'edge' // 'edge' | 'gemini' | 'speech'
+  let geminiController = null
+  let edgeController = null
+  let synthesizing = false
+  let finalizing = false
+  let complete = false
 
-  function stop() {
-    session++
-    if (window.speechSynthesis) speechSynthesis.cancel()
-    if (ms && ms.readyState !== 'closed') {
-      try { ms.endOfStream() } catch (e) { /* ignore */ }
-      try { ms = null } catch (e) { /* ignore */ }
+  function abortError() { return new DOMException('播放已取消', 'AbortError') }
+
+  function waitFor(promise, signal, timeout = 15000, message = '音频等待超时') {
+    return new Promise((resolve, reject) => {
+      let timer
+      const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', onAbort) }
+      const finish = (fn, value) => { cleanup(); fn(value) }
+      const onAbort = () => finish(reject, abortError())
+      Promise.resolve(promise).then(value => finish(resolve, value), error => finish(reject, error))
+      if (signal.aborted) { reject(abortError()); return }
+      signal.addEventListener('abort', onAbort, { once: true })
+      timer = setTimeout(() => finish(reject, new Error(message)), timeout)
+    })
+  }
+
+  function waitForEvent(target, event, signal, message, failures = ['error']) {
+    return new Promise((resolve, reject) => {
+      let timer
+      const cleanup = () => {
+        clearTimeout(timer)
+        target.removeEventListener(event, onReady)
+        for (const name of failures) target.removeEventListener(name, onError)
+        signal.removeEventListener('abort', onAbort)
+      }
+      const finish = (fn, value) => { cleanup(); fn(value) }
+      const onReady = () => finish(resolve)
+      const onError = () => finish(reject, new Error(message))
+      const onAbort = () => finish(reject, abortError())
+      if (signal.aborted) { reject(abortError()); return }
+      target.addEventListener(event, onReady, { once: true })
+      for (const name of failures) target.addEventListener(name, onError, { once: true })
+      signal.addEventListener('abort', onAbort, { once: true })
+      timer = setTimeout(() => finish(reject, new Error(`${message}（等待超时）`)), 15000)
+    })
+  }
+
+  function waitForMetadata(signal) {
+    return audio.readyState >= 1 ? Promise.resolve() : waitForEvent(audio, 'loadedmetadata', signal, '完整音频加载失败')
+  }
+
+  function cancelGemini() {
+    if (geminiController) {
+      geminiController.abort()
+      geminiController = null
     }
+  }
+
+  function clearBlobUrl() {
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null }
+  }
+
+  function resetAudio() {
+    // Loading a new source resets playbackRate to defaultPlaybackRate.
+    audio.defaultPlaybackRate = audio.playbackRate
     audio.pause()
     audio.removeAttribute('src')
     audio.load()
   }
 
-  // resolves when synthesis finishes; returns an MP3 Blob when save is on
-  async function play({ text, voice, rate, pitch = '+0Hz', save = false, onStatus }) {
-    const my = ++session
-    mode = 'edge'
-    const collected = []
-    audio.pause()
-    audio.removeAttribute('src')
-    audio.load()
-    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null }
-
-    const mseOk = !!(window.MediaSource && MediaSource.isTypeSupported('audio/mpeg'))
-    const opts = { voice: EdgeTTS.voiceName(voice), rate, pitch }
-
-    const ensurePlaying = () => {
-      if (started || audio.readyState < 1) return
-      audio.play().then(() => { started = true }).catch(() => {})
+  function stop() {
+    session++
+    cancelGemini()
+    edgeController?.abort()
+    edgeController = null
+    synthesizing = false
+    finalizing = false
+    complete = false
+    if (window.speechSynthesis) speechSynthesis.cancel()
+    if (activeMediaSource?.readyState === 'open') {
+      try { activeMediaSource.endOfStream() } catch { /* a pending append may be cancelled */ }
     }
+    activeMediaSource = null
+    resetAudio()
+    clearBlobUrl()
+  }
+
+  // Start with MSE, then retain a complete MP3 for reliable whole-chapter seeking.
+  async function play({ text, voice, rate, pitch = '+0Hz', save = false, onStatus }) {
+    stop()
+    const my = session
+    mode = 'edge'
+    synthesizing = true
+    const controller = new AbortController()
+    edgeController = controller
+    const { signal } = controller
+    const isCurrent = () => my === session && !signal.aborted
+    const notify = (...args) => { if (isCurrent() && onStatus) onStatus(...args) }
+    const collected = []
+    let mediaSource = null
+    let sourceBuffer = null
+    let streamFailed = false
+    let attemptedPlayback = false
     let started = false
+    let playPending = false
+    let autoplayBlocked = false
+    const listeners = []
+    const listen = (target, event, callback) => {
+      target.addEventListener(event, callback)
+      listeners.push(() => target.removeEventListener(event, callback))
+    }
+    const clearListeners = () => { for (const remove of listeners.splice(0)) remove() }
+    const failStreaming = error => {
+      if (!isCurrent() || streamFailed || finalizing) return
+      streamFailed = true
+      notify('loading', '正在准备完整音频：' + error.message)
+    }
+    const ensurePlaying = () => {
+      if (!isCurrent() || finalizing || streamFailed || started || playPending || autoplayBlocked || audio.readyState < 1) return
+      playPending = true
+      attemptedPlayback = true
+      waitFor(audio.play(), signal, 15000, '播放启动超时').then(() => {
+        if (!isCurrent()) return
+        started = true
+        if (synthesizing && !finalizing) notify('streaming')
+      }).catch(error => {
+        if (!isCurrent()) return
+        if (error.name === 'NotAllowedError') {
+          autoplayBlocked = true
+          notify('blocked', '音频已缓冲，请点击播放')
+        } else failStreaming(error)
+      }).finally(() => { playPending = false })
+    }
+    try {
+      notify('loading', '正在连接语音服务...')
+      if (window.MediaSource && MediaSource.isTypeSupported('audio/mpeg')) {
+        try {
+          mediaSource = new MediaSource()
+          activeMediaSource = mediaSource
+          const opened = waitForEvent(mediaSource, 'sourceopen', signal, '流式音频加载失败', ['error', 'sourceclose'])
+          blobUrl = URL.createObjectURL(mediaSource)
+          audio.src = blobUrl
+          await opened
+          if (!isCurrent()) return null
+          sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg')
+          listen(sourceBuffer, 'error', () => failStreaming(new Error('音频解码失败')))
+          listen(audio, 'error', () => failStreaming(new Error('音频解码失败')))
+          listen(audio, 'loadedmetadata', ensurePlaying)
+          listen(audio, 'canplay', ensurePlaying)
+        } catch (error) {
+          if (!isCurrent()) return null
+          failStreaming(error)
+        }
+      }
+      const opts = { voice: EdgeTTS.voiceName(voice), rate, pitch, signal }
+      const iterator = EdgeTTS.stream(text, opts)[Symbol.asyncIterator]()
+      let finished = false
+      try {
+        while (true) {
+          const { value: chunk, done } = await waitFor(iterator.next(), signal, 60000, '语音流响应超时')
+          if (!isCurrent()) return null
+          if (done) { finished = true; break }
+          if (!chunk?.byteLength) continue
+          collected.push(chunk)
+          if (sourceBuffer && !streamFailed) {
+            const updateController = new AbortController()
+            const onAbort = () => updateController.abort()
+            signal.addEventListener('abort', onAbort, { once: true })
+            const updated = waitForEvent(sourceBuffer, 'updateend', updateController.signal, '音频缓冲失败', ['error', 'abort'])
+            try {
+              sourceBuffer.appendBuffer(chunk)
+              await updated
+              ensurePlaying()
+              notify('buffered')
+            } catch (error) {
+              updateController.abort()
+              await updated.catch(() => {})
+              if (!isCurrent()) return null
+              failStreaming(error)
+            } finally { signal.removeEventListener('abort', onAbort) }
+          }
+        }
+      } finally {
+        if (!finished) {
+          try { Promise.resolve(iterator.return?.()).catch(() => {}) } catch { /* cleanup only */ }
+        }
+      }
+      if (!isCurrent()) return null
+      if (!collected.length) throw new Error('语音服务返回了空音频')
+      const position = Number.isFinite(audio.currentTime) ? audio.currentTime : 0
+      const shouldPlay = !audio.paused || (!attemptedPlayback && !autoplayBlocked)
+      synthesizing = false
+      finalizing = true
+      notify('finalizing')
+      clearListeners()
+      if (mediaSource?.readyState === 'open') {
+        try { mediaSource.endOfStream() } catch { /* replace failed MSE with complete Blob */ }
+      }
+      if (activeMediaSource === mediaSource) activeMediaSource = null
+      const blob = new Blob(collected, { type: 'audio/mpeg' })
+      const oldUrl = blobUrl
+      audio.pause()
+      audio.defaultPlaybackRate = audio.playbackRate
+      blobUrl = URL.createObjectURL(blob)
+      audio.src = blobUrl
+      audio.load()
+      if (oldUrl) URL.revokeObjectURL(oldUrl)
+      await waitForMetadata(signal)
+      if (!isCurrent()) return null
+      audio.currentTime = Number.isFinite(audio.duration) ? Math.min(position, audio.duration) : position
+      finalizing = false
+      complete = true
+      notify('ready')
+      if (shouldPlay) {
+        try {
+          await waitFor(audio.play(), signal, 15000, '音频播放启动超时')
+          if (!isCurrent()) return null
+          notify('playing')
+        } catch (error) {
+          if (!isCurrent()) return null
+          if (error.name !== 'NotAllowedError') throw error
+          notify('blocked', '音频已就绪，请点击播放')
+        }
+      } else if (autoplayBlocked) notify('blocked', '音频已就绪，请点击播放')
+      return save ? blob : null
+    } catch (error) {
+      if (!isCurrent()) return null
+      synthesizing = false
+      finalizing = false
+      complete = false
+      controller.abort()
+      resetAudio()
+      clearBlobUrl()
+      if (onStatus) onStatus('error', error.message)
+      throw error
+    } finally {
+      clearListeners()
+      if (edgeController === controller) edgeController = null
+    }
+  }
+
+  // Gemini returns a complete WAV, so playback begins after synthesis finishes.
+  async function playGemini({ text, settings, save = false, onStatus, onProgress }) {
+    stop()
+    const my = session
+    mode = 'gemini'
+    synthesizing = true
+    const controller = new AbortController()
+    geminiController = controller
+    const isCurrent = () => my === session && !controller.signal.aborted
 
     try {
-      if (mseOk) {
-        ms = new MediaSource()
-        blobUrl = URL.createObjectURL(ms)
-        audio.src = blobUrl
-        await new Promise((res, rej) => {
-          ms.addEventListener('sourceopen', res, { once: true })
-          ms.addEventListener('error', () => rej(new Error('MediaSource 错误')), { once: true })
-        })
-        if (my !== session) return null
-        const sb = ms.addSourceBuffer('audio/mpeg')
-        const append = (buf) => new Promise((res) => {
-          const onUpd = () => { sb.removeEventListener('updateend', onUpd); res() }
-          sb.addEventListener('updateend', onUpd)
-          try { sb.appendBuffer(buf) } catch (e) { res() }
-        })
+      const blob = await GeminiTTS.synthBlob(text, settings, {
+        signal: controller.signal,
+        onProgress: (...args) => { if (isCurrent() && onProgress) onProgress(...args) },
+      })
+      if (!isCurrent()) return null
 
-        for await (const chunk of EdgeTTS.stream(text, opts)) {
-          if (my !== session) return null
-          collected.push(chunk)
-          await append(chunk)
-          ensurePlaying()
-        }
-        if (my !== session) return null
-        if (ms.readyState === 'open') ms.endOfStream()
-        ensurePlaying()
-        if (onStatus) onStatus('playing')
-      } else {
-        const parts = []
-        for await (const chunk of EdgeTTS.stream(text, opts)) {
-          if (my !== session) return null
-          collected.push(chunk)
-          parts.push(chunk)
-        }
-        if (my !== session) return null
-        blobUrl = URL.createObjectURL(new Blob(parts, { type: 'audio/mpeg' }))
-        audio.src = blobUrl
-        if (onStatus) onStatus('playing')
-        await audio.play().catch(() => {})
+      synthesizing = false
+      finalizing = true
+      blobUrl = URL.createObjectURL(blob)
+      audio.src = blobUrl
+      audio.load()
+      await waitForMetadata(controller.signal)
+      if (!isCurrent()) return null
+      finalizing = false
+      complete = true
+      try {
+        await audio.play()
+      } catch (error) {
+        if (!isCurrent()) return null
+        if (error.name !== 'NotAllowedError') throw error
+        if (onStatus) onStatus('blocked', '音频已就绪，请点击播放')
+        return save ? blob : null
       }
-
-      if (save && collected.length) {
-        return new Blob(collected, { type: 'audio/mpeg' })
-      }
-      return null
-    } catch (e) {
-      if (onStatus) onStatus('error', e.message)
-      throw e
+      if (!isCurrent()) return null
+      if (onStatus) onStatus('playing')
+      return save ? blob : null
+    } catch (error) {
+      if (!isCurrent()) return null
+      synthesizing = false
+      finalizing = false
+      complete = false
+      if (onStatus) onStatus('error', error.message)
+      throw error
+    } finally {
+      if (geminiController === controller) geminiController = null
     }
   }
 
@@ -102,7 +306,8 @@ export const Player = (() => {
   }
   function playSpeech({ text, rate = '+0%', pitch = '+0Hz', onStatus, onEnd }) {
     return new Promise((resolve) => {
-      const my = ++session
+      stop()
+      const my = session
       mode = 'speech'
       if (!window.speechSynthesis) { resolve(null); return }
       speechSynthesis.cancel()
@@ -120,7 +325,7 @@ export const Player = (() => {
         resolve(null)
       }
       u.onerror = () => {
-        if (onStatus) onStatus('error', '浏览器语音播放失败')
+        if (my === session && onStatus) onStatus('error', '浏览器语音播放失败')
         resolve(null)
       }
       speechSynthesis.speak(u)
@@ -136,5 +341,17 @@ export const Player = (() => {
     }
   }
 
-  return { audio, play, playSpeech, toggleSpeech, stop, get mode() { return mode } }
+  return {
+    audio, play, playGemini, playSpeech, toggleSpeech, stop,
+    get mode() { return mode },
+    get synthesizing() { return synthesizing },
+    get finalizing() { return finalizing },
+    get complete() { return complete },
+    // An ended event queued by the old MSE source may arrive after the Blob
+    // is ready. Only the current media element's genuine endpoint qualifies.
+    get ended() {
+      return complete && !synthesizing && !finalizing && !!audio.ended
+        && (!Number.isFinite(audio.duration) || audio.currentTime >= audio.duration - 0.25)
+    },
+  }
 })()

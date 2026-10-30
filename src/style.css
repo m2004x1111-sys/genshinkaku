@@ -1,6 +1,6 @@
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-html, body, #app { height: 100%; }
+html, body, #app { height: 100%; max-height: 100%; overflow: hidden; }
 
 body {
   font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, sans-serif;
@@ -78,20 +78,55 @@ input[type='range']::-moz-range-thumb {
   box-shadow: 0 0 6px rgba(130, 178, 69, 0.35);
 }
 
-/* GModal is teleported outside App.vue, so keep its mobile sizing global. */
+/* GModal teleports to body. Its built-in 650 × 500 minimum also overflows
+   short desktop windows, so constrain the actual root at every viewport size. */
+.modal-theme-dark.modal-body {
+  display: flex;
+  flex-direction: column;
+  width: min(650px, calc(100vw - 44px));
+  max-width: calc(100vw - 44px);
+  max-height: calc(100dvh - 44px);
+  min-width: 0;
+  min-height: 0;
+}
+.modal-theme-dark > .modal-title {
+  flex: 0 0 56px;
+  height: 56px;
+  line-height: 56px;
+}
+.modal-theme-dark > .modal-close { top: 12px; }
+.modal-theme-dark > .modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0 clamp(16px, 4vw, 30px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.modal-theme-dark .settings-modal-body {
+  max-height: none;
+  overflow: visible;
+  padding: 16px 0;
+}
+.modal-theme-dark > .modal-foot {
+  flex: 0 0 70px;
+  height: 70px;
+  margin: 0 clamp(16px, 4vw, 30px);
+}
+
+/* GSelect also teleports to body; its default z-index (1) places its options
+   behind the settings dialog and behind the reader's controls. */
+.select-option-list.popover {
+  z-index: 2000;
+  max-width: calc(100vw - 24px);
+  max-height: min(320px, 60dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 @media (max-width: 700px) {
-  .modal-theme-dark {
+  .select-option-list.popover {
+    left: 12px !important;
     width: calc(100vw - 24px) !important;
-    max-width: calc(100vw - 24px) !important;
-  }
-  .modal-theme-dark.modal-body {
-    width: calc(100vw - 24px) !important;
-    min-width: 0 !important;
-  }
-  .modal-theme-dark .modal-body {
-    max-width: 100%;
-    max-height: calc(100vh - 110px);
-    overflow-y: auto;
   }
 }
 

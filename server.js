@@ -17,6 +17,9 @@ import WebSocket from 'ws'
 import { Util } from './src/lib/util.js'
 import { EDGE_TTS_TOKEN, CONFIG } from './src/lib/config.js'
 import { SEC_MS_GEC_VERSION } from './src/lib/tts-auth.js'
+import { splitTtsText } from './src/lib/tts-text.js'
+import { isAllowedNovelUrl } from './src/lib/novel-url.js'
+import { fetchNovelPage } from './src/lib/novel-proxy.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.join(__dirname, 'dist')
@@ -114,6 +117,7 @@ function synthesizeSegment(text, opts, onAudio) {
       ws.send(ssmlMessage(text, opts))
     })
     ws.on('message', (data, isBinary) => {
+      if (done) return
       if (isBinary) {
         const buf = data
         if (buf.length < 2) return
@@ -121,7 +125,7 @@ function synthesizeSegment(text, opts, onAudio) {
         if (2 + hl > buf.length) return
         const head = buf.slice(2, 2 + hl).toString()
         const h = parseTextHeaders(head)
-        if (h.Path === 'audio' && h['Content-Type'] === 'audio/mpeg') {
+        if (h.Path === 'audio' && h['Content-Type'] === 'audio/mpeg' && buf.length > 2 + hl) {
           audioReceived = true
           onAudio(buf.slice(2 + hl))
         }
@@ -154,11 +158,10 @@ function synthesizeSegment(text, opts, onAudio) {
 
 async function synthesizeAll(text, opts, onAudio) {
   const clean = Util.removeIncompatibleChars(text)
-  const escaped = Util.xmlEscape(clean)
-  const segments = Util.splitTextByBytes(escaped, CONFIG.TTS_CHUNK_BYTES)
-  if (!segments.length) return
+  if (!clean.trim()) return
+  const segments = splitTtsText(clean, CONFIG.TTS_CHUNK_BYTES)
   for (const seg of segments) {
-    await synthesizeSegment(seg, opts, onAudio)
+    await synthesizeSegment(Util.xmlEscape(seg), opts, onAudio)
   }
 }
 
@@ -173,11 +176,10 @@ async function handleProxy(req, res, params) {
   if (!target) return sendJSON(res, 400, { error: 'missing url' })
   try {
     const targetUrl = new URL(target)
-    if (targetUrl.protocol !== 'https:' || !['kakuyomu.jp', 'www.kakuyomu.jp'].includes(targetUrl.hostname)) {
-      return sendJSON(res, 400, { error: 'only kakuyomu.jp URLs are allowed' })
+    if (!isAllowedNovelUrl(targetUrl)) {
+      return sendJSON(res, 400, { error: 'only kakuyomu.jp and ncode.syosetu.com HTTPS URLs are allowed' })
     }
-    const r = await fetch(target, {
-      redirect: 'follow',
+    const r = await fetchNovelPage(targetUrl, {
       headers: {
         'User-Agent': EDGE_UA,
         'Accept-Language': 'ja,en;q=0.8',

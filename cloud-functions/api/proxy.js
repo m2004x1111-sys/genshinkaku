@@ -1,11 +1,13 @@
 /* EdgeOne Makers Cloud Function — GET /api/proxy
-   Server-side Kakuyomu fetch so the frontend does not depend on public CORS proxies.
+   Fetch supported novel sites without depending on public CORS proxies.
    Keep the target allowlist narrow: this endpoint is not a general-purpose proxy. */
+
+import { isAllowedNovelUrl } from '../../src/lib/novel-url.js'
+import { fetchNovelPage } from '../../src/lib/novel-proxy.js'
 
 const EDGE_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0'
-const ALLOWED_HOSTS = new Set(['kakuyomu.jp', 'www.kakuyomu.jp'])
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -21,13 +23,12 @@ export async function onRequest({ request }) {
 
   let targetUrl
   try { targetUrl = new URL(target) } catch { return jsonError('invalid url', 400) }
-  if (targetUrl.protocol !== 'https:' || !ALLOWED_HOSTS.has(targetUrl.hostname)) {
-    return jsonError('only kakuyomu.jp URLs are allowed', 400)
+  if (!isAllowedNovelUrl(targetUrl)) {
+    return jsonError('only kakuyomu.jp and ncode.syosetu.com HTTPS URLs are allowed', 400)
   }
 
   try {
-    const response = await fetch(targetUrl, {
-      redirect: 'follow',
+    const response = await fetchNovelPage(targetUrl, {
       headers: {
         'User-Agent': EDGE_UA,
         'Accept-Language': 'ja,en;q=0.8',

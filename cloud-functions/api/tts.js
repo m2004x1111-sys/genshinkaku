@@ -15,6 +15,7 @@
 import crypto from 'node:crypto'
 import WebSocket from 'ws'
 import { generateSecMsGec, SEC_MS_GEC_VERSION } from '../../src/lib/tts-auth.js'
+import { splitTtsText } from '../../src/lib/tts-text.js'
 
 const TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4'
 const WSS_URL =
@@ -210,12 +211,11 @@ export function synthesizeSegment(text, opts, onAudio) {
 // synthesize a whole text (auto-split into segments), pushing MP3 frames
 export async function synthesizeAll(text, opts, onAudio) {
   const clean = removeIncompatibleChars(text)
-  const escaped = xmlEscape(clean)
-  const segments = splitTextByBytes(escaped, CHUNK_BYTES)
-  if (!segments.length) return 0
+  if (!clean.trim()) return 0
+  const segments = splitTtsText(clean, CHUNK_BYTES)
   let bytes = 0
   for (const seg of segments) {
-    await synthesizeSegment(seg, opts, (chunk) => { onAudio(chunk); bytes += chunk.length })
+    await synthesizeSegment(xmlEscape(seg), opts, (chunk) => { onAudio(chunk); bytes += chunk.length })
   }
   return bytes
 }
