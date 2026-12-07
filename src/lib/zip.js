@@ -13,7 +13,7 @@ export const Zip = (() => {
     return (crc ^ -1) >>> 0
   }
 
-  function build(entries) {
+  function build(entries, { type = 'application/zip' } = {}) {
     const enc = Util.encoder
     const parts = []
     const central = []
@@ -77,7 +77,7 @@ export const Zip = (() => {
     eocd.setUint16(20, 0, true)
     parts.push(new Uint8Array(eocd.buffer))
 
-    return new Blob(parts, { type: 'application/zip' })
+    return new Blob(parts, { type })
   }
 
   return { build, crc32 }

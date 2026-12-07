@@ -81,33 +81,32 @@ onBeforeUnmount(endDrag)
 </template>
 
 <style scoped>
-/* Layered buffer/playback treatment inspired by Plyr's audio scrubber. */
-.audio-timeline { width: 100%; min-width: 0; padding: 2px 4px 0; }
-.timeline-row { display: flex; align-items: center; gap: 8px; height: 28px; }
-.timeline-time { flex: 0 0 42px; font-size: 11px; font-variant-numeric: tabular-nums; color: #ccd4df; }
-.timeline-total { flex-basis: 64px; text-align: right; color: #aebbcf; }
-.timeline-slider { position: relative; flex: 1; min-width: 0; height: 28px; }
-.timeline-rail { position: absolute; left: 6px; right: 6px; top: 11px; height: 5px; border-radius: 99px; background: rgba(182, 199, 225, 0.10); overflow: hidden; }
+.audio-timeline { width: 100%; min-width: 0; padding: 0 2px; }
+.timeline-row { display: flex; align-items: center; gap: 8px; height: 33px; }
+.timeline-time { flex: 0 0 43px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.timeline-total { flex-basis: 64px; text-align: right; color: var(--muted); }
+.timeline-slider { position: relative; flex: 1; min-width: 0; height: 32px; }
+.timeline-rail { position: absolute; left: 6px; right: 6px; top: 13px; height: 6px; border-radius: 99px; background: var(--wash); overflow: hidden; }
 .timeline-buffer, .timeline-played { position: absolute; top: 0; height: 100%; border-radius: inherit; }
-.timeline-buffer { background: rgba(216, 230, 249, 0.32); transition: width 180ms linear; }
-.timeline-played { left: 0; background: linear-gradient(90deg, #ba9655, #f0d69b); transition: width 120ms linear; }
+.timeline-buffer { background: color-mix(in srgb, var(--accent) 27%, var(--wash)); transition: width 180ms linear; }
+.timeline-played { left: 0; background: var(--accent); transition: width 120ms linear; }
 .is-dragging .timeline-played { transition: none; }
-.timeline-input { position: relative; display: block; width: 100%; height: 28px; margin: 0; background: transparent; cursor: pointer; border-radius: 4px; }
-.timeline-input::-webkit-slider-thumb { width: 12px; height: 12px; background: #fae7bd; border: 2px solid #d2af6f; box-shadow: 0 0 0 3px rgba(240, 214, 155, 0.10); }
-.timeline-input::-moz-range-thumb { width: 8px; height: 8px; background: #fae7bd; border: 2px solid #d2af6f; box-shadow: 0 0 0 3px rgba(240, 214, 155, 0.10); }
+.timeline-input { position: relative; display: block; appearance: none; width: 100%; height: 32px; margin: 0; background: transparent; cursor: pointer; border-radius: 4px; }
+.timeline-input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
+.timeline-input::-moz-range-thumb { width: 8px; height: 8px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
 .timeline-input::-moz-range-track { background: transparent; }
-.timeline-input:focus-visible { outline: 1px solid #e8c784; outline-offset: 1px; }
+.timeline-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .is-disabled .timeline-input { cursor: default; }
 .is-disabled .timeline-input::-webkit-slider-thumb { opacity: 0; }
 .is-disabled .timeline-input::-moz-range-thumb { opacity: 0; }
-.timeline-tooltip { position: absolute; bottom: 33px; transform: translateX(-50%); padding: 6px 9px; border: 1px solid rgba(218, 233, 252, 0.16); border-radius: 7px; background: #172436; color: #f7e6c5; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: 0 3px 16px #0005; }
-.timeline-tooltip small { display: block; margin-top: 2px; color: #aebbcf; font-size: 10px; }
-.timeline-caption { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; min-height: 18px; font-size: 10px; color: #8f9fb6; overflow: hidden; }
+.timeline-tooltip { position: absolute; bottom: 36px; transform: translateX(-50%); padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: var(--shadow); }
+.timeline-tooltip small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+.timeline-caption { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-width: 0; min-height: 18px; font-size: 11px; color: var(--muted); overflow: hidden; }
 .timeline-caption span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-legend { display: inline-flex; align-items: center; gap: 5px; }
-.timeline-legend i { width: 5px; height: 5px; border-radius: 50%; }
-.played-dot { background: #e4c381; }
-.buffer-dot { margin-left: 6px; background: rgba(216, 230, 249, 0.5); }
+.timeline-legend i { width: 6px; height: 6px; border-radius: 50%; }
+.played-dot { background: var(--accent); }
+.buffer-dot { margin-left: 6px; background: color-mix(in srgb, var(--accent) 35%, var(--wash)); }
 @media (prefers-reduced-motion: reduce) { .timeline-buffer, .timeline-played { transition: none; } }
-@media (max-width: 420px) { .timeline-row { gap: 4px; } .timeline-total { flex-basis: 58px; } .timeline-caption { font-size: 9px; gap: 4px; } }
+@media (max-width: 420px) { .timeline-row { gap: 4px; } .timeline-total { flex-basis: 58px; } .timeline-caption { font-size: 10px; gap: 4px; } }
 </style>

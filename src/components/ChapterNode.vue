@@ -6,6 +6,7 @@ defineProps({
   depth: { type: Number, default: 0 },
   indexMap: { type: Object, default: () => ({}) },
   activeId: { type: String, default: '' },
+  disabled: Boolean,
 })
 const emit = defineEmits(['select'])
 
@@ -14,68 +15,52 @@ const open = ref(true)
 
 <template>
   <div class="cnode">
-    <div
-      v-if="node.children && node.children.length"
-      class="cnode-chapter"
-      :style="{ paddingLeft: depth * 14 + 6 + 'px' }"
-      @click="open = !open"
-    >
-      <span class="toggle">{{ open ? '▼' : '▶' }}</span>
-      <span class="cnode-title">{{ node.title }}</span>
-    </div>
-    <div v-if="node.children && node.children.length && open" class="cnode-children">
+    <button v-if="depth" class="cnode-chapter" type="button"
+      :style="{ paddingInlineStart: Math.min(depth, 4) * 8 + 5 + 'px' }"
+      :aria-expanded="open" @click="open = !open">
+      <span class="toggle" aria-hidden="true">{{ open ? '▾' : '▸' }}</span>
+      <span lang="ja">{{ node.title || '分卷' }}</span>
+    </button>
+    <div v-if="open">
+      <button v-for="ep in node.episodes" :key="ep.episodeId" class="cnode-episode" type="button"
+        :aria-current="ep.episodeId === activeId ? 'true' : undefined" :disabled="disabled"
+        :style="{ paddingInlineStart: Math.min(depth, 4) * 8 + 8 + 'px' }"
+        @click="emit('select', ep)">
+        <span class="cnode-idx">{{ indexMap[ep.episodeId] }}</span>
+        <span lang="ja">{{ ep.title || '未命名章节' }}</span>
+      </button>
       <ChapterNode
-        v-for="c in node.children"
-        :key="c.title"
+        v-for="(c, index) in node.children"
+        :key="index"
         :node="c"
         :depth="depth + 1"
         :index-map="indexMap"
         :active-id="activeId"
+        :disabled="disabled"
         @select="emit('select', $event)"
       />
-    </div>
-    <div
-      v-for="ep in node.episodes"
-      :key="ep.episodeId"
-      class="cnode-episode"
-      :class="{ active: ep.episodeId === activeId }"
-      :style="{ paddingLeft: depth * 14 + 22 + 'px' }"
-      @click="emit('select', ep)"
-    >
-      <span class="cnode-idx">[{{ indexMap[ep.episodeId] }}]</span>
-      {{ ep.title }}
     </div>
   </div>
 </template>
 
 <style scoped>
-.cnode { font-size: 13px; }
 .cnode-chapter {
-  padding: 6px 8px;
-  cursor: pointer;
-  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 44px;
+  padding-block: 8px;
+  padding-inline-end: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
   font-weight: 600;
-  color: var(--font-gold, #fed57f);
-  user-select: none;
+  text-align: start;
+  overflow-wrap: anywhere;
 }
-.cnode-chapter:hover { background: rgba(130, 178, 69, 0.12); }
-.toggle { margin-right: 6px; font-size: 11px; color: var(--font-light-gray, #747780); }
-.cnode-episode {
-  padding: 5px 8px;
-  cursor: pointer;
-  border-radius: 4px;
-  border-left: 2px solid transparent;
-  color: var(--blank-white, #ede5d8);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  user-select: none;
-}
-.cnode-episode:hover { background: rgba(130, 178, 69, 0.12); }
-.cnode-episode.active {
-  background: rgba(130, 178, 69, 0.2);
-  border-left-color: var(--selected-border, #82b245);
-  color: #fff;
-}
-.cnode-idx { color: var(--font-light-gray, #747780); margin-right: 6px; font-size: 11px; }
+.cnode-chapter:hover { background: var(--wash); }
+.toggle { color: var(--accent); }
 </style>

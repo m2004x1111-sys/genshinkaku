@@ -3,10 +3,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import spriteUrl from '../assets/companion/maliya.png'
 import { COMPANION, COMPANION_MOTIONS, companionLookFrame, clampCompanionOffset } from '../lib/companion.js'
 
-const props = defineProps({ playing: Boolean, busy: Boolean, failed: Boolean, reader: Boolean, obstructed: Boolean })
-const emit = defineEmits(['audio-settings', 'connection-settings', 'downloads'])
+const props = defineProps({ playing: Boolean, busy: Boolean, failed: Boolean, reader: Boolean, theme: String })
+const emit = defineEmits(['audio-settings', 'connection-settings', 'downloads', 'toggle-theme'])
 const root = ref(null)
 const sprite = ref(null)
+const menu = ref(null)
 const imageReady = ref(false)
 const imageFailed = ref(false)
 const reducedMotion = ref(false)
@@ -21,7 +22,7 @@ const menuOpen = ref(false)
 let animationTimer, gestureTimer, gazeTimer, motionQuery, widthQuery, dragStart, image
 let suppressClickUntil = 0
 
-const compact = computed(() => !viewportWide.value || props.obstructed)
+const compact = computed(() => !viewportWide.value)
 const active = computed(() => imageReady.value && !hidden.value && !reducedMotion.value)
 const motion = computed(() => gesture.value || (props.failed ? 'error' : props.playing ? 'reading' : props.busy ? 'working' : 'idle'))
 const cell = computed(() => !gesture.value && !props.failed && !props.busy && !props.playing && gaze.value
@@ -30,15 +31,21 @@ const spriteStyle = computed(() => ({
   backgroundImage: `url(${spriteUrl})`,
   backgroundPosition: `${cell.value.frame / (COMPANION.columns - 1) * 100}% ${cell.value.row / (COMPANION.rows - 1) * 100}%`,
 }))
-const mood = computed(() => props.failed ? '陪你稍等一下' : props.playing ? '陪你听故事' : props.busy ? '故事准备中' : '阅读伙伴')
-const message = computed(() => {
-  if (gesture.value === 'jump') return '给今天的故事加一点活力！'
-  if (gesture.value === 'wave') return '嗨，我是 maliya，一起读故事吧。'
-  if (props.failed) return '先别着急，休息一下再试试。'
-  if (props.playing) return '你听故事，我就在这里陪你。'
-  if (props.busy) return '在等故事准备好，我陪你一起等。'
-  return props.reader ? '慢慢读，声音和设置都交给我。' : '今天想读什么？点我可以打开设置。'
+const mood = computed(() => {
+  if (props.failed) return '陪你稍等一下'
+  if (props.playing) return '陪你听故事'
+  return props.busy ? '' : '阅读伙伴'
 })
+const message = computed(() => {
+  if (gesture.value === 'jump') return '我跳起来了！'
+  if (gesture.value === 'wave') return '嗨，我是 maliya'
+  if (props.failed) return '我遇到了一点问题，稍后再试吧。'
+  if (props.playing) return '你听故事，我就在这喵'
+  if (props.busy) return ''
+  return props.reader ? '声音和设置都交给我。' : '今天想读什么？点我可以打开设置。'
+})
+
+defineExpose({ focusMenuButton: () => sprite.value?.focus({ preventScroll: true }) })
 
 function clearAnimation() { clearInterval(animationTimer); animationTimer = null }
 watch([motion, active], () => {
@@ -61,18 +68,31 @@ function react(kind) {
 }
 function toggleMenu() {
   if (Date.now() < suppressClickUntil) return
-  menuOpen.value = !menuOpen.value
+  if (menuOpen.value) {
+    closeMenu()
+    return
+  }
+  menuOpen.value = true
+  nextTick(() => menu.value?.querySelector('.theme-choice')?.focus({ preventScroll: true }))
 }
 function chooseAction(action) {
   menuOpen.value = false
   emit(action)
+}
+function closeMenu() {
+  const focusWasInMenu = menu.value?.contains(document.activeElement)
+  menuOpen.value = false
+  if (focusWasInMenu) sprite.value?.focus({ preventScroll: true })
 }
 function jumpFromSprite() { menuOpen.value = false; react('jump') }
 function onOutsidePointer(event) {
   if (menuOpen.value && root.value && !root.value.contains(event.target)) menuOpen.value = false
 }
 function onEscape(event) {
-  if (event.key === 'Escape') menuOpen.value = false
+  if (event.key === 'Escape' && menuOpen.value) {
+    event.preventDefault()
+    closeMenu()
+  }
 }
 function lookAtPointer(event) {
   if (!active.value || compact.value || menuOpen.value || event.pointerType === 'touch' || dragging.value || !sprite.value || gesture.value || props.busy || props.playing) return
@@ -112,7 +132,12 @@ function onVisibilityChange() { hidden.value = document.hidden }
 function onMotionChange(event) { reducedMotion.value = event.matches; gaze.value = null }
 function onWidthChange(event) { viewportWide.value = event.matches; nextTick(onResize) }
 function onResize() { offset.value = constrainOffset(offset.value) }
-watch([() => props.reader, compact], () => nextTick(onResize))
+watch([
+  () => props.reader,
+  compact,
+  () => Boolean(mood.value),
+  () => Boolean(message.value),
+], () => nextTick(onResize))
 function loadImage() {
   if (image) return
   image = new Image()
@@ -155,20 +180,24 @@ onBeforeUnmount(() => {
 <template>
   <aside ref="root" class="reading-companion" :class="{ 'is-ready': imageReady, 'is-dragging': dragging, 'is-compact': compact }"
     aria-label="maliya 阅读桌宠" :style="{ '--pet-offset': offset + 'px' }">
-    <div class="companion-heading"><span><i />{{ mood }}</span></div>
-    <p class="companion-bubble" :class="{ 'is-speaking': gesture }">{{ message }}</p>
+    <div v-if="mood" class="companion-heading">{{ mood }}</div>
+    <p v-if="message" class="companion-bubble" :class="{ 'is-speaking': gesture }">{{ message }}</p>
     <button ref="sprite" type="button" class="companion-sprite" aria-label="打开 maliya 设置菜单" :aria-expanded="menuOpen" aria-controls="companion-settings-menu" title="点击打开设置 · 双击跳跃 · 上下拖动"
       @click="toggleMenu" @dblclick="jumpFromSprite" @pointerdown="startDrag" @pointermove="moveDrag" @pointerup="endDrag" @pointercancel="endDrag"
       @keydown.space.stop @keydown.enter.stop>
-      <span v-if="imageReady" class="companion-frames" :style="spriteStyle" aria-hidden="true" />
-      <span v-else class="companion-image-status">{{ imageFailed ? 'maliya' : '…' }}</span>
+      <span class="companion-portrait" aria-hidden="true">
+        <span v-if="imageReady" class="companion-frames" :style="spriteStyle" />
+        <span v-else class="companion-image-status">{{ imageFailed ? 'maliya' : '…' }}</span>
+      </span>
+      <span class="companion-mini-copy">maliya<small>设置</small></span>
     </button>
-    <button type="button" class="companion-mini-copy" :aria-expanded="menuOpen" aria-controls="companion-settings-menu" @click="toggleMenu" @keydown.space.stop @keydown.enter.stop>maliya<small>点我打开设置</small></button>
-    <div class="companion-name">maliya <span>陪你读一会儿</span></div>
+    <div class="companion-name">maliya</div>
     <div class="companion-actions"><button type="button" class="companion-settings-button" :aria-expanded="menuOpen" aria-controls="companion-settings-menu" @click="toggleMenu" @keydown.space.stop @keydown.enter.stop>设置</button><button type="button" @click="react('wave')" @keydown.space.stop @keydown.enter.stop>挥手</button><button type="button" @click="react('jump')" @keydown.space.stop @keydown.enter.stop>跳跃</button></div>
-    <span class="companion-hint">设置交给我 · 也可以上下拖动</span>
-    <section v-if="menuOpen" id="companion-settings-menu" class="companion-menu" aria-label="maliya 设置菜单">
-      <div class="companion-menu-heading"><span>maliya 帮你设置</span><button type="button" aria-label="关闭设置菜单" @click="menuOpen = false" @keydown.space.stop @keydown.enter.stop>×</button></div>
+    <section v-if="menuOpen" id="companion-settings-menu" ref="menu" class="companion-menu" aria-label="maliya 设置菜单">
+      <div class="companion-menu-heading"><strong>maliya 的设置</strong><button class="control quiet icon-control" type="button" aria-label="关闭设置菜单" @click="closeMenu">×</button></div>
+      <button type="button" class="companion-menu-item theme-choice" @click="emit('toggle-theme')">
+        <span>界面主题</span><small>{{ theme === 'night' ? '切换到浅色' : '切换到深色' }}</small>
+      </button>
       <button v-if="reader" type="button" class="companion-menu-item" @click="chooseAction('audio-settings')" @keydown.space.stop @keydown.enter.stop><span>声音与播放</span><small>声线、语速、音量与自动下一话</small></button>
       <button type="button" class="companion-menu-item" @click="chooseAction('connection-settings')" @keydown.space.stop @keydown.enter.stop><span>API 与连接设置</span><small>语音服务、API Key、代理与声线试听</small></button>
       <button v-if="reader" type="button" class="companion-menu-item" @click="chooseAction('downloads')" @keydown.space.stop @keydown.enter.stop><span>下载与导出</span><small>保存 EPUB 或生成全话音频</small></button>
@@ -177,39 +206,98 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.reading-companion { position: relative; z-index: 40; order: -1; flex: 0 0 68px; display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; height: 68px; padding: 4px 16px; border-bottom: 1px solid #c9ac751a; background: #0c192b99; }
-button { color: inherit; font: inherit; cursor: pointer; }
-.companion-heading, .companion-bubble, .companion-name, .companion-actions, .companion-hint { display: none; }
-.companion-sprite { display: block; flex: 0 0 auto; width: 52px; height: 56.333px; padding: 0; border: 0; border-radius: 12px; background: transparent; user-select: none; }
+.reading-companion {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+}
+button { color: inherit; }
+.companion-heading, .companion-bubble, .companion-name, .companion-actions { display: none; }
+.companion-sprite {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 0 6px 0 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  user-select: none;
+}
+.companion-sprite:hover { background: var(--accent-wash); }
+.companion-portrait { display: block; flex: 0 0 48px; width: 48px; height: 52px; }
 .companion-frames { display: block; width: 100%; height: 100%; background-repeat: no-repeat; background-size: 800% 1100%; pointer-events: none; }
-.companion-image-status { display: grid; place-items: center; height: 100%; color: #f0d69b; font-size: 12px; }
-.companion-mini-copy { display: block; padding: 6px 0; border: 0; background: transparent; color: #e7cea0; font-size: 12px; text-align: left; }
-.companion-mini-copy small { display: block; margin-top: 4px; color: #8f9fb7; font-size: 10px; }
-.companion-menu { position: absolute; z-index: 1; top: calc(100% + 8px); right: 12px; width: min(280px, calc(100vw - 24px)); max-height: calc(100dvh - 92px); overflow-y: auto; overscroll-behavior: contain; padding: 12px; border: 1px solid #c9ac7555; border-radius: 14px; background: #101e31; color: #e7d4ad; box-shadow: 0 12px 40px #0008; }
-.companion-menu-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 8px; padding-left: 5px; font-size: 12px; }
-.companion-menu-heading button { flex: 0 0 auto; width: 28px; height: 28px; border: 0; border-radius: 50%; background: #ffffff09; color: #a9b8cc; font-size: 20px; }
-.companion-menu-item { display: flex; flex-direction: column; gap: 5px; width: 100%; min-height: 60px; margin-top: 6px; padding: 12px; border: 1px solid #b7c5de18; border-radius: 9px; background: #ffffff03; text-align: left; }
-.companion-menu-item > span { color: #eed6a5; font-size: 12px; }
-.companion-menu-item small { color: #94a6c0; font-size: 10px; line-height: 1.6; }
-.companion-menu-item:hover { background: #d8b77510; border-color: #d8b77566; }
-button:focus-visible { outline: 2px solid #f0d69b; outline-offset: 3px; }
+.companion-image-status { display: grid; place-items: center; height: 100%; color: var(--accent); font-size: 12px; }
+.companion-mini-copy { color: var(--ink); font-size: 13px; font-weight: 600; text-align: start; line-height: 1.25; }
+.companion-mini-copy small { display: block; margin-top: 2px; color: var(--accent); font-size: 11px; font-weight: 400; }
+.companion-menu {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 6px);
+  inset-inline-end: 0;
+  width: min(285px, calc(100vw - 2 * var(--gutter)));
+  max-height: calc(100dvh - var(--masthead) - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+.companion-menu-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-inline-start: 7px; font-size: 14px; }
+.companion-menu-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-height: 51px;
+  margin-top: 5px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  text-align: start;
+}
+.companion-menu-item > span { font-size: 14px; font-weight: 600; }
+.companion-menu-item small { color: var(--muted); font-size: 12px; }
+.companion-menu-item:hover { background: var(--accent-wash); border-color: var(--line); }
+.theme-choice { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+
 @media (min-width: 1200px) and (min-height: 640px) {
-  .reading-companion:not(.is-compact) { position: fixed; top: 50%; right: clamp(16px, 2vw, 32px); flex-direction: column; justify-content: initial; gap: 0; width: 176px; height: auto; padding: 0; border: 0; background: transparent; transform: translateY(calc(-50% + var(--pet-offset, 0px))); }
+  .reading-companion:not(.is-compact) {
+    position: fixed;
+    top: 50%;
+    right: max(var(--gutter), calc((100vw - var(--measure)) / 2 + var(--gutter)));
+    flex-direction: column;
+    justify-content: start;
+    gap: 0;
+    width: var(--companion-width);
+    height: auto;
+    padding: 13px 8px 11px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    transform: translateY(calc(-50% + var(--pet-offset, 0px)));
+  }
   .reading-companion:not(.is-compact) .companion-mini-copy { display: none; }
-  .reading-companion:not(.is-compact) .companion-heading { display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 24px; padding: 0 4px; margin-bottom: 10px; }
-  .companion-heading > span { display: inline-flex; align-items: center; gap: 6px; font-size: 10px; letter-spacing: 1px; color: #9caac0; }
-  .companion-heading i { width: 4px; height: 4px; border-radius: 50%; background: #e4c583; box-shadow: 0 0 7px #e4c58344; }
-  .reading-companion:not(.is-compact) .companion-bubble { display: block; width: 100%; min-height: 56px; margin: 0 0 12px; padding: 11px 12px; border: 1px solid #d6b57526; border-radius: 12px 12px 4px 12px; background: linear-gradient(135deg, #1e3044e6, #142136e6); color: #adbbd0; font-size: 11px; line-height: 1.7; box-shadow: 0 6px 20px #00000010; }
-  .companion-bubble.is-speaking { color: #f0d9a7; border-color: #d6b57555; }
-  .reading-companion:not(.is-compact) .companion-sprite { width: 164px; height: 177.667px; border-radius: 24px; cursor: grab; touch-action: none; }
+  .reading-companion:not(.is-compact) .companion-heading { display: block; align-self: start; margin: 0 5px 7px; color: var(--accent); font-size: 12px; font-weight: 600; }
+  .reading-companion:not(.is-compact) .companion-bubble { display: block; min-height: 49px; margin-inline: 4px; padding-block: 6px; border-block: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .companion-bubble.is-speaking { color: var(--accent); }
+  .reading-companion:not(.is-compact) .companion-sprite { display: block; padding: 0; cursor: grab; touch-action: none; }
+  .reading-companion:not(.is-compact) .companion-portrait { width: 132px; height: 143px; }
   .reading-companion.is-dragging .companion-sprite { cursor: grabbing; }
-  .reading-companion:not(.is-compact) .companion-name { display: block; margin-top: 5px; color: #f0d6a2; font-size: 13px; letter-spacing: 0.5px; }
-  .companion-name > span { display: block; margin-top: 4px; color: #8697af; font-size: 10px; letter-spacing: 1px; text-align: center; }
-  .reading-companion:not(.is-compact) .companion-actions { display: flex; gap: 5px; margin-top: 13px; }
-  .companion-actions button { min-width: 48px; padding: 6px 9px; border: 1px solid #c9ac7529; border-radius: 20px; background: #d8b77508; color: #b7c3d3; font-size: 10px; }
-  .companion-actions button:hover { border-color: #e4c58388; color: #f3d69c; background: #d8b77516; }
-  .companion-actions .companion-settings-button { color: #f0d69b; border-color: #d8b77577; background: #d8b77512; }
-  .reading-companion:not(.is-compact) .companion-hint { display: block; margin-top: 9px; color: #697c96; font-size: 9px; }
-  .reading-companion:not(.is-compact) .companion-menu { top: 50%; right: calc(100% + 14px); width: 260px; max-height: calc(100dvh - 80px); transform: translateY(-50%); }
+  .reading-companion:not(.is-compact) .companion-name { display: block; margin-top: 2px; font-size: 14px; font-weight: 650; }
+  .reading-companion:not(.is-compact) .companion-actions { display: flex; gap: 3px; margin-top: 10px; }
+  .companion-actions button { min-width: 44px; min-height: 44px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 12px; }
+  .companion-actions button:hover, .companion-actions .companion-settings-button { background: var(--accent-wash); color: var(--accent); }
+  .reading-companion:not(.is-compact) .companion-menu { top: 50%; inset-inline-end: calc(100% + 11px); width: 275px; max-height: calc(100dvh - 86px); transform: translateY(-50%); }
 }
 </style>
